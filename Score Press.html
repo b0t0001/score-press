@@ -1,0 +1,271 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; worker-src blob:; img-src blob: data:">
+<title>Score Press • Sheet music enhancer</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f5f4ef;color:#202e2a;font:15px/1.5 'Segoe UI',sans-serif;--green:#106451}
+main{max-width:1320px;margin:auto;padding:0 4% 36px}
+header,.row,nav{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+header{padding:23px 0;border-bottom:1px solid #d6dad3}
+strong,h1{font-family:Georgia,serif;font-weight:normal;letter-spacing:-1px}
+strong{font-size:29px}h1{font-size:clamp(30px,4vw,48px);margin:26px 0 18px;line-height:1.2}
+small,footer,#info{color:#56665f;font-size:13px}
+section{display:grid;grid-template-columns:minmax(0,1fr) 295px;gap:20px}
+article,aside{background:#fff;border:1px solid #d9ded7;border-radius:15px;overflow:hidden}
+aside{padding:22px}nav,footer{padding:14px 18px}
+button,select{font:600 14px 'Segoe UI';border:1px solid #cbd5cf;background:white;color:inherit;border-radius:8px;padding:10px 14px;cursor:pointer;max-width:100%}
+button:hover:enabled,button[aria-pressed=true]{background:#e0efe7;color:#075340}
+button.primary{background:var(--green);color:white;border-color:transparent}
+button.primary:hover:enabled{background:#074c3e;color:white}
+button:disabled{opacity:.46;cursor:default}
+#stage{height:clamp(410px,60vh,800px);overflow:auto;background-color:#e8ebe6;background-image:radial-gradient(#ced5cc 1px,transparent 1px);background-size:16px 16px;display:flex;padding:18px}
+#stage.over{outline:3px solid var(--green);outline-offset:-4px}
+#empty{margin:auto;text-align:center;background:#ffffffed;border:1px dashed #89a69a;border-radius:14px;padding:38px 8%;max-width:100%}
+#empty b{display:block;font:26px Georgia;margin:14px 0 5px}
+#empty button{display:block;margin:21px auto 0}
+canvas{margin:auto;flex:none;box-shadow:0 3px 14px #22372924;max-width:100%;max-height:100%;object-fit:contain;background:white}
+canvas.zoom{max-width:none;max-height:none}
+h2{margin:0;font-size:18px}
+label{display:block;font-weight:600;margin:22px 0 7px;font-size:14px}
+output{float:right;color:var(--green)}
+input{width:100%;accent-color:var(--green);margin:5px 0}
+#scale,aside>button{width:100%}
+aside>button{margin-top:10px}
+hr{border:0;border-top:1px solid #e0e4de;margin:22px 0 12px}
+#list{max-height:180px;overflow:auto;margin-top:8px}
+#list div{display:flex}
+#list button{border:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:left}
+#list button:first-child{flex:1}
+#status{overflow-wrap:anywhere;color:#874424;margin:8px 0}
+@media(max-width:780px){section{grid-template-columns:1fr}#stage{height:46vh}nav{padding:10px}}
+</style>
+<main>
+<header><strong>♫ Score Press</strong><small>Offline · Files stay on this device</small></header>
+<h1>Sharpen your sheet music</h1>
+<section>
+<article>
+<nav><div><button id="before" disabled>Original</button> <button id="after" disabled aria-pressed="true">Enhanced</button></div>
+<select id="zoom" aria-label="Preview zoom"><option value="0">Fit page</option><option value="1">100%</option><option value="2">200%</option></select>
+<button id="add">+ Add images</button></nav>
+<div id="stage">
+<div id="empty">
+<svg width="118" height="64" viewBox="0 0 118 64" stroke="#106451" fill="#106451" aria-hidden="true">
+<path d="M2 16H116M2 24H116M2 32H116M2 40H116M2 48H116"/>
+<path d="M42 44V12L83 4V36H81V11L44 18V44Z"/>
+<ellipse cx="36" cy="45" rx="8" ry="5" transform="rotate(-24 36 45)"/><ellipse cx="75" cy="37" rx="8" ry="5" transform="rotate(-24 75 37)"/>
+</svg>
+<b>Drop your pages here</b><small>PNG, JPG or WebP · Paste with Ctrl + V</small>
+<button class="primary" id="choose">Choose images</button>
+</div><canvas hidden></canvas></div>
+<footer><div id="info">Add one image or a whole batch to preview.</div><div role="status" id="status"></div>
+<div class="row"><b id="count">Pages (0)</b><button id="clear" disabled>Clear all</button></div>
+<div id="list"></div></footer>
+</article>
+<aside>
+<div class="row"><h2>Print settings</h2><button id="reset">Reset</button></div>
+<label for="scale">Enlargement</label>
+<select id="scale"><option value="1">1× · Original size</option><option selected value="2">2× · Standard</option><option value="4">4× · Small screenshots</option></select>
+<label for="sharp">Sharpen edges <output></output></label><input type="range" id="sharp" value="45">
+<label for="white">Whiten paper <output></output></label><input type="range" id="white" value="15" max="80">
+<label for="black">Darken ink <output></output></label><input type="range" id="black" value="25" max="100">
+<hr>
+<small>Settings apply to every page. Check fine lines and dots at 100% before exporting.</small>
+<button class="primary" id="save" disabled>Save page as PNG</button>
+<button id="batch" disabled>Save all as ZIP</button>
+<p><small>Lossless grayscale PNGs tagged at 300 pixels per inch. Choose “Fit to page” when printing to fill the printable area.</small></p>
+<small>Up to 32 megapixels per output page. Enlarging cannot recover missing notes.</small>
+</aside></section>
+<input type="file" multiple accept="image/png,image/jpeg,image/webp" hidden id="files">
+</main>
+<script id="processor" type="text/plain">
+onmessage=async ({data:{file,s,a,w,b,original,encode}})=>{
+ try{
+ const img=await createImageBitmap(file)
+ const W=img.width,H=img.height,X=W*s,Y=H*s
+ if(X*Y>32000000 || Math.max(X,Y)>16000)throw Error('Page too large. Reduce enlargement or crop the source.')
+ const c=new OffscreenCanvas(W,H),ctx=c.getContext('2d')
+ ctx.fillStyle='white';ctx.fillRect(0,0,W,H);ctx.drawImage(img,0,0);img.close()
+ if(!original){
+ const p=ctx.getImageData(0,0,W,H).data,g=new Float32Array(W*H)
+ for(let i=0;i<g.length;i++)g[i]=.299*p[i*4]+.587*p[i*4+1]+.114*p[i*4+2]
+ // A mild unsharp mask with a noise threshold. Keep intermediate grays for fine strokes.
+ const ink=new Float32Array(g.length)
+ for(let i=0;i<g.length;i++){
+ const x=i%W,v=g[i],d=v-(g[x?i-1:i]+g[x<W-1?i+1:i]+g[i>=W?i-W:i]+g[i+W<g.length?i+W:i])/4
+ ink[i]=v+(Math.abs(d)>5?d*a/100:0)
+ }
+ // Separable Catmull-Rom interpolation at pixel centers.
+ function axis(n){
+ const indices=new Int32Array(n*s*4),weights=new Float32Array(n*s*4)
+ for(let i=0;i<n*s;i++){
+ const pos=(i+.5)/s-.5,k=Math.floor(pos),t=pos-k,u=t*t,v=u*t
+ weights.set([u-(v+t)/2,1-2.5*u+1.5*v,.5*t+2*u-1.5*v,.5*(v-u)],4*i)
+ for(let j=0;j<4;j++)indices[i*4+j]=Math.min(n-1,Math.max(0,k+j-1))
+ }
+ return [indices,weights]
+ }
+ const [ix,wx]=axis(W),[iy,wy]=axis(H),row=new Float32Array(W)
+ c.width=X;c.height=Y
+ const out=ctx.createImageData(X,Y),pixels=out.data
+ for(let y=0;y<Y;y++){
+ row.fill(0)
+ for(let j=y*4;j<y*4+4;j++){
+ const offset=iy[j]*W
+ for(let x=0;x<W;x++)row[x]+=ink[offset+x]*wy[j]
+ }
+ for(let x=0;x<X;x++){
+ let v=0
+ for(let j=x*4;j<x*4+4;j++)v+=row[ix[j]]*wx[j]
+ const i=(y*X+x)*4
+ pixels[i]=pixels[i+1]=pixels[i+2]=(v-b)*255/(255-w-b);pixels[i+3]=255
+ }
+ }
+ ctx.putImageData(out,0,0)
+ }
+ if(encode)postMessage({blob:await c.convertToBlob()})
+ else{const bitmap=c.transferToImageBitmap();postMessage({bitmap,W,H,X,Y},[bitmap])}
+ }catch(e){postMessage({error:e.message})}
+}
+</script>
+<script>
+const $=id=>document.getElementById(id),canvas=document.querySelector('canvas'),stage=$('stage')
+const workerURL=URL.createObjectURL(new Blob([$('processor').textContent],{type:'text/javascript'}))
+let pages=[],index=0,original=false,active,timer,busy=false,target=0
+const statusText=t=>$('status').textContent=t
+function processPage(file,encode=false){
+ return new Promise((resolve,reject)=>{
+ const worker=new Worker(workerURL)
+ if(!encode)active=worker
+ worker.onerror=e=>{worker.terminate();reject(Error(e.message||'Processing failed'))}
+ worker.onmessage=({data})=>{worker.terminate();data.error?reject(Error(data.error)):resolve(data)}
+ worker.postMessage({file,encode,original:original&&!encode,s:+$('scale').value,a:+$('sharp').value,w:+$('white').value,b:+$('black').value})
+ })
+}
+function zoom(){
+ const z=+$('zoom').value
+ canvas.classList.toggle('zoom',!!z)
+ canvas.style.width=z?target*z+'px':''
+ canvas.style.height=z?target*z*canvas.height/canvas.width+'px':''
+}
+$('zoom').onchange=zoom
+function refresh(){
+ clearTimeout(timer);active?.terminate()
+ document.querySelectorAll('input[type=range]').forEach(r=>r.previousElementSibling.querySelector('output').value=r.value)
+ for(const id of ['clear','before','after','save','batch'])$(id).disabled=!pages.length||busy
+ $('before').ariaPressed=String(original);$('after').ariaPressed=String(!original)
+ $('count').textContent='Pages ('+pages.length+')'
+ $('empty').hidden=!!pages.length
+ statusText('')
+ if(!pages.length){canvas.hidden=true;canvas.width=1;$('info').textContent='Add one image or a whole batch to preview.';return}
+ $('info').textContent='Preparing preview…'
+ timer=setTimeout(async()=>{
+ try{
+ const {bitmap,W,H,X,Y}=await processPage(pages[index])
+ canvas.width=bitmap.width;canvas.height=bitmap.height
+ canvas.getContext('2d').drawImage(bitmap,0,0);bitmap.close()
+ target=X;zoom();canvas.hidden=false
+ $('info').textContent=W+' × '+H+' → '+X+' × '+Y+' px · '+(X/300).toFixed(2)+' × '+(Y/300).toFixed(2)+' in at 300 ppi'
+ }catch(e){canvas.hidden=true;$('info').textContent=pages[index].name;statusText(e.message)}
+ },120)
+}
+function renderList(){
+ $('list').replaceChildren(...pages.map((file,i)=>{
+ const d=document.createElement('div'),item=document.createElement('button'),remove=document.createElement('button')
+ item.textContent=(i+1)+'. '+file.name;item.title=file.name;item.ariaPressed=String(index===i)
+ item.onclick=()=>{index=i;renderList()}
+ remove.textContent='×';remove.ariaLabel='Remove '+file.name
+ remove.onclick=()=>{pages.splice(i,1);index=Math.max(0,Math.min(index-(i<index),pages.length-1));renderList()}
+ d.append(item,remove);return d
+ }))
+ refresh()
+}
+function add(files){
+ if(busy)return
+ const valid=[...files].filter(f=>/^image\/(png|jpeg|webp)$/.test(f.type))
+ if(valid.length){index=pages.length;pages.push(...valid);original=false;renderList()}
+ if(valid.length<files.length)statusText('Skipped unsupported files. Use PNG, JPG or WebP.')
+}
+$('add').onclick=$('choose').onclick=()=>$('files').click()
+$('files').onchange=e=>{add(e.target.files);e.target.value=''}
+document.onpaste=e=>add(e.clipboardData.files)
+document.ondragover=e=>{e.preventDefault();stage.classList.add('over')}
+document.ondragleave=()=>stage.classList.remove('over')
+document.ondrop=e=>{e.preventDefault();stage.classList.remove('over');add(e.dataTransfer.files)}
+$('clear').onclick=()=>{pages=[];index=0;renderList()}
+$('before').onclick=()=>{original=true;refresh()}
+$('after').onclick=()=>{original=false;refresh()}
+document.querySelectorAll('aside input,#scale').forEach(el=>el.oninput=()=>{original=false;refresh()})
+$('reset').onclick=()=>{document.querySelectorAll('aside input').forEach(r=>r.value=r.defaultValue);$('scale').value=2;original=false;refresh()}
+// PNG and ZIP both use CRC-32 checksums.
+const table=Uint32Array.from({length:256},(_,n)=>{
+ for(let i=0;i<8;i++)n=n&1?0xedb88320^(n>>>1):n>>>1
+ return n
+})
+function crc(bytes){
+ let c=-1
+ for(const n of bytes)c=table[(c^n)&255]^(c>>>8)
+ return (c^-1)>>>0
+}
+async function printPNG(blob){
+ const bytes=new Uint8Array(await blob.arrayBuffer()),view=new DataView(bytes.buffer)
+ // Replace browser resolution metadata with 11811 pixels per meter.
+ const chunk=new Uint8Array([0,0,0,9,112,72,89,115,0,0,46,35,0,0,46,35,1,0,0,0,0])
+ new DataView(chunk.buffer).setUint32(17,crc(chunk.subarray(4,17)))
+ const parts=[bytes.subarray(0,33),chunk]
+ for(let i=33;i<bytes.length;){
+ const end=i+12+view.getUint32(i)
+ if(view.getUint32(i+4)!==0x70485973)parts.push(bytes.subarray(i,end))
+ i=end
+ }
+ return new Blob(parts,{type:'image/png'})
+}
+// Store already compressed PNGs directly in a standard ZIP.
+const short=n=>[n&255,n>>>8&255],long=n=>[...short(n),...short(n>>>16)]
+async function archive(entries){
+ let offset=0,size=0
+ const data=[],directory=[]
+ for(const [name,blob] of entries){
+ const filename=new TextEncoder().encode(name)
+ const fields=[20,0,0,8,0,0,0,0,33,0,...long(crc(new Uint8Array(await blob.arrayBuffer()))),...long(blob.size),...long(blob.size),...short(filename.length),0,0]
+ const header=new Uint8Array([80,75,3,4,...fields,...filename])
+ const record=new Uint8Array([80,75,1,2,20,0,...fields,...new Array(10).fill(0),...long(offset),...filename])
+ data.push(header,blob);directory.push(record);offset+=header.length+blob.size;size+=record.length
+ }
+ const count=short(entries.length)
+ return new Blob([...data,...directory,new Uint8Array([80,75,5,6,0,0,0,0,...count,...count,...long(size),...long(offset),0,0])],{type:'application/zip'})
+}
+async function save(all){
+ busy=true;clearTimeout(timer);active?.terminate()
+ const controls=document.querySelectorAll('button,select,input')
+ controls.forEach(c=>c.disabled=true)
+ let message=''
+ try{
+ const files=all?pages:[pages[index]],entries=[],failed=[]
+ let total=0
+ for(const [i,file] of files.entries()){
+ statusText('Enhancing '+(i+1)+' of '+files.length+'…')
+ try{
+ const png=await printPNG((await processPage(file,true)).blob)
+ const name=(all?String(i+1).padStart(3,'0')+'-':'')+file.name.replace(/\.[^.]+$/,'')+'-enhanced.png'
+ entries.push([name,png]);total+=png.size
+ }catch(e){failed.push(file.name+' — '+e.message)}
+ if(total>1500000000||entries.length>65000)throw Error('Batch too large. Export in smaller groups.')
+ }
+ if(entries.length){
+ const a=document.createElement('a')
+ a.href=URL.createObjectURL(all?await archive(entries):entries[0][1])
+ a.download=all?'Score Press.zip':entries[0][0];a.click();setTimeout(()=>URL.revokeObjectURL(a.href),60000)
+ message='Download started for '+entries.length+' of '+files.length+' pages. '
+ }
+ if(failed.length)message+='Skipped '+failed.join(', ')
+ }catch(e){message=e.message}
+ finally{busy=false;controls.forEach(c=>c.disabled=false);refresh();statusText(message)}
+}
+$('save').onclick=()=>save(false)
+$('batch').onclick=()=>save(true)
+refresh()
+</script>
+</html>
