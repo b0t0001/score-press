@@ -32,7 +32,7 @@ h2{margin:0;font-size:18px}
 label{display:block;font-weight:600;margin:22px 0 7px;font-size:14px}
 output{float:right;color:var(--green)}
 input{width:100%;accent-color:var(--green);margin:5px 0}
-#scale,aside>button{width:100%}
+aside select,aside>button{width:100%}
 aside>button{margin-top:10px}
 hr{border:0;border-top:1px solid #e0e4de;margin:22px 0 12px}
 #list{max-height:180px;overflow:auto;margin-top:8px}
@@ -62,6 +62,7 @@ hr{border:0;border-top:1px solid #e0e4de;margin:22px 0 12px}
 </div><canvas hidden></canvas></div>
 <footer><div id="info">Add one image or a whole batch to preview.</div><div role="status" id="status"></div>
 <div class="row"><b id="count">Pages (0)</b><button id="clear" disabled>Clear all</button></div>
+<small>Each batch is sorted by filename (1, 2, 10). Use ↑ and ↓ to change print order.</small>
 <div id="list"></div></footer>
 </article>
 <aside>
@@ -73,7 +74,11 @@ hr{border:0;border-top:1px solid #e0e4de;margin:22px 0 12px}
 <label for="black">Darken ink <output></output></label><input type="range" id="black" value="25" max="100">
 <hr>
 <small>Settings apply to every page. Check fine lines and dots at 100% before exporting.</small>
-<button class="primary" id="save" disabled>Save page as PNG</button>
+<label for="paper">PDF paper size</label>
+<select id="paper"><option value="letter">US Letter · 8.5 × 11 in</option><option value="a4">A4 · 210 × 297 mm</option></select>
+<button class="primary" id="pdf" disabled>Save all as PDF</button>
+<p><small>One image per portrait page, centered with at least ¼ inch of margin. Print at actual size on matching paper.</small></p>
+<button id="save" disabled>Save page as PNG</button>
 <button id="batch" disabled>Save all as ZIP</button>
 <p><small>Lossless grayscale PNGs tagged at 300 pixels per inch. Choose “Fit to page” when printing to fill the printable area.</small></p>
 <small>Up to 32 megapixels per output page. Enlarging cannot recover missing notes.</small>
@@ -81,13 +86,45 @@ hr{border:0;border-top:1px solid #e0e4de;margin:22px 0 12px}
 <input type="file" multiple accept="image/png,image/jpeg,image/webp" hidden id="files">
 </main>
 <script id="processor" type="text/plain">
+// Only trim a solid paper rectangle surrounded by transparency.
+// A tiny colored cursor speck can defeat a simple nontransparent bounding box.
+function paperBounds(p,width,height){
+ const full=[0,0,width,height]
+ const cols=new Uint32Array(width),rows=new Uint32Array(height)
+ for(let y=0,i=3;y<height;y++)for(let x=0;x<width;x++,i+=4){
+ if(p[i]===255){cols[x]++;rows[y]++}
+ }
+ const left=cols.findIndex(n=>n>=height/2),right=cols.findLastIndex(n=>n>=height/2)
+ const top=rows.findIndex(n=>n>=width/2),bottom=rows.findLastIndex(n=>n>=width/2)
+ const w=right-left+1,h=bottom-top+1
+ if(left<0||top<0||w<width/2||h<height/2||w*h===width*height)return full
+ let stray=0
+ for(let y=0,i=0;y<height;y++)for(let x=0;x<width;x++,i+=4){
+ if(x>=left&&x<=right&&y>=top&&y<=bottom){
+ if(p[i+3]!==255)return full
+ }else if(p[i+3]){
+ if(++stray>32||p[i]-Math.max(p[i+1],p[i+2])<80)return full
+ }
+ }
+ return [left,top,w,h]
+}
 onmessage=async ({data:{file,s,a,w,b,original,encode}})=>{
  try{
  const img=await createImageBitmap(file)
- const W=img.width,H=img.height,X=W*s,Y=H*s
- if(X*Y>32000000 || Math.max(X,Y)>16000)throw Error('Page too large. Reduce enlargement or crop the source.')
+ let W=img.width,H=img.height
+ if(W*H>32000000 || Math.max(W,H)>16000)throw Error('Source too large. Crop the source.')
  const c=new OffscreenCanvas(W,H),ctx=c.getContext('2d')
- ctx.fillStyle='white';ctx.fillRect(0,0,W,H);ctx.drawImage(img,0,0);img.close()
+ ctx.drawImage(img,0,0)
+ const [left,top,width,height]=paperBounds(ctx.getImageData(0,0,W,H).data,W,H)
+ if(width!==W||height!==H){
+ c.width=W=width;c.height=H=height
+ ctx.drawImage(img,-left,-top)
+ }
+ img.close()
+ const X=W*s,Y=H*s
+ if(X*Y>32000000 || Math.max(X,Y)>16000)throw Error('Page too large. Reduce enlargement or crop the source.')
+ ctx.globalCompositeOperation='destination-over'
+ ctx.fillStyle='white';ctx.fillRect(0,0,W,H)
  if(!original){
  const p=ctx.getImageData(0,0,W,H).data,g=new Float32Array(W*H)
  for(let i=0;i<g.length;i++)g[i]=.299*p[i*4]+.587*p[i*4+1]+.114*p[i*4+2]
@@ -123,6 +160,14 @@ onmessage=async ({data:{file,s,a,w,b,original,encode}})=>{
  pixels[i]=pixels[i+1]=pixels[i+2]=(v-b)*255/(255-w-b);pixels[i+3]=255
  }
  }
+ if(encode==='pdf'){
+ // PDF accepts a zlib-compressed stream of one gray byte per pixel.
+ const gray=new Uint8Array(X*Y)
+ for(let i=0;i<gray.length;i++)gray[i]=pixels[i*4]
+ const stream=new Blob([gray]).stream().pipeThrough(new CompressionStream('deflate'))
+ postMessage({blob:await new Response(stream).blob(),X,Y})
+ return
+ }
  ctx.putImageData(out,0,0)
  }
  if(encode)postMessage({blob:await c.convertToBlob()})
@@ -154,7 +199,7 @@ $('zoom').onchange=zoom
 function refresh(){
  clearTimeout(timer);active?.terminate()
  document.querySelectorAll('input[type=range]').forEach(r=>r.previousElementSibling.querySelector('output').value=r.value)
- for(const id of ['clear','before','after','save','batch'])$(id).disabled=!pages.length||busy
+ for(const id of ['clear','before','after','save','batch','pdf'])$(id).disabled=!pages.length||busy
  $('before').ariaPressed=String(original);$('after').ariaPressed=String(!original)
  $('count').textContent='Pages ('+pages.length+')'
  $('empty').hidden=!!pages.length
@@ -168,7 +213,7 @@ function refresh(){
  canvas.getContext('2d').drawImage(bitmap,0,0);bitmap.close()
  target=X;zoom();canvas.hidden=false
  $('info').textContent=W+' × '+H+' → '+X+' × '+Y+' px · '+(X/300).toFixed(2)+' × '+(Y/300).toFixed(2)+' in at 300 ppi'
- }catch(e){canvas.hidden=true;$('info').textContent=pages[index].name;statusText(e.message)}
+ }catch(e){canvas.hidden=true;$('info').textContent=pages[index].name+' — '+e.message}
  },120)
 }
 function renderList(){
@@ -178,13 +223,27 @@ function renderList(){
  item.onclick=()=>{index=i;renderList()}
  remove.textContent='×';remove.ariaLabel='Remove '+file.name
  remove.onclick=()=>{pages.splice(i,1);index=Math.max(0,Math.min(index-(i<index),pages.length-1));renderList()}
- d.append(item,remove);return d
+ d.append(item)
+ for(const step of [-1,1]){
+ const dest=i+step,move=document.createElement('button')
+ move.textContent=step<0?'↑':'↓'
+ move.ariaLabel='Move '+file.name+(step<0?' up':' down')
+ move.disabled=!pages[dest]
+ move.onclick=()=>{
+ pages.splice(dest,0,...pages.splice(i,1))
+ index=dest;renderList()
+ $('list').children[dest].scrollIntoView({block:'nearest'})
+ }
+ d.append(move)
+ }
+ d.append(remove);return d
  }))
  refresh()
 }
 function add(files){
  if(busy)return
  const valid=[...files].filter(f=>/^image\/(png|jpeg|webp)$/.test(f.type))
+ valid.sort((a,b)=>a.name.localeCompare(b.name,undefined,{numeric:true,sensitivity:'base'}))
  if(valid.length){index=pages.length;pages.push(...valid);original=false;renderList()}
  if(valid.length<files.length)statusText('Skipped unsupported files. Use PNG, JPG or WebP.')
 }
@@ -198,7 +257,7 @@ $('clear').onclick=()=>{pages=[];index=0;renderList()}
 $('before').onclick=()=>{original=true;refresh()}
 $('after').onclick=()=>{original=false;refresh()}
 document.querySelectorAll('aside input,#scale').forEach(el=>el.oninput=()=>{original=false;refresh()})
-$('reset').onclick=()=>{document.querySelectorAll('aside input').forEach(r=>r.value=r.defaultValue);$('scale').value=2;original=false;refresh()}
+$('reset').onclick=()=>{document.querySelectorAll('aside input').forEach(r=>r.value=r.defaultValue);$('scale').value=2;$('paper').value='letter';original=false;refresh()}
 // PNG and ZIP both use CRC-32 checksums.
 const table=Uint32Array.from({length:256},(_,n)=>{
  for(let i=0;i<8;i++)n=n&1?0xedb88320^(n>>>1):n>>>1
@@ -237,9 +296,47 @@ async function archive(entries){
  const count=short(entries.length)
  return new Blob([...data,...directory,new Uint8Array([80,75,5,6,0,0,0,0,...count,...count,...long(size),...long(offset),0,0])],{type:'application/zip'})
 }
-async function save(all){
+// PDF coordinates use 72 points per inch. Keep binary streams as blobs
+// and measure offsets in bytes for the cross-reference table.
+function makePDF(images){
+ const parts=[],offsets=[0]
+ let size=0
+ function write(value){
+ const part=typeof value==='string'?new Blob([value]):value
+ parts.push(part);size+=part.size
+ }
+ function object(body,stream){
+ const id=offsets.length
+ offsets.push(size)
+ write(id+' 0 obj\n<< '+body)
+ if(stream){
+ write(' /Length '+stream.size+' >>\nstream\n')
+ write(stream);write('\nendstream')
+ }else write(' >>')
+ write('\nendobj\n')
+ }
+ write('%PDF-1.4\n%âãÏÓ\n')
+ object('/Type /Catalog /Pages 2 0 R')
+ const kids=images.map((_,i)=>(3+i*3)+' 0 R').join(' ')
+ object('/Type /Pages /Count '+images.length+' /Kids ['+kids+']')
+ for(const {X,Y,blob} of images){
+ const [w,h]=$('paper').value==='a4'?[595.276,841.89]:[612,792]
+ const scale=Math.min((w-36)/X,(h-36)/Y)
+ const matrix=[X*scale,0,0,Y*scale,(w-X*scale)/2,(h-Y*scale)/2].map(x=>x.toFixed(4)).join(' ')
+ const id=offsets.length
+ object(`/Type /Page /Parent 2 0 R /MediaBox [0 0 ${w} ${h}] /Resources << /XObject << /Im ${id+2} 0 R >> >> /Contents ${id+1} 0 R`)
+ object('',new Blob(['q '+matrix+' cm /Im Do Q\n']))
+ object(`/Type /XObject /Subtype /Image /Width ${X} /Height ${Y} /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /FlateDecode`,blob)
+ }
+ const start=size
+ write('xref\n0 '+offsets.length+'\n0000000000 65535 f \n')
+ for(const offset of offsets.slice(1))write(String(offset).padStart(10,'0')+' 00000 n \n')
+ write(`trailer\n<< /Size ${offsets.length} /Root 1 0 R >>\nstartxref\n${start}\n%%EOF\n`)
+ return new Blob(parts,{type:'application/pdf'})
+}
+async function save(all,pdf=false){
  busy=true;clearTimeout(timer);active?.terminate()
- const controls=document.querySelectorAll('button,select,input')
+ const controls=document.querySelectorAll('button:enabled,select:enabled,input:enabled')
  controls.forEach(c=>c.disabled=true)
  let message=''
  try{
@@ -248,16 +345,24 @@ async function save(all){
  for(const [i,file] of files.entries()){
  statusText('Enhancing '+(i+1)+' of '+files.length+'…')
  try{
+ if(pdf){
+ const image=await processPage(file,'pdf')
+ entries.push(image);total+=image.blob.size
+ }else{
  const png=await printPNG((await processPage(file,true)).blob)
  const name=(all?String(i+1).padStart(3,'0')+'-':'')+file.name.replace(/\.[^.]+$/,'')+'-enhanced.png'
  entries.push([name,png]);total+=png.size
- }catch(e){failed.push(file.name+' — '+e.message)}
+ }
+ }catch(e){
+ if(pdf)throw Error('PDF not saved. Check page '+(i+1)+' ('+file.name+'): '+e.message)
+ failed.push(file.name+' — '+e.message)
+ }
  if(total>1500000000||entries.length>65000)throw Error('Batch too large. Export in smaller groups.')
  }
  if(entries.length){
  const a=document.createElement('a')
- a.href=URL.createObjectURL(all?await archive(entries):entries[0][1])
- a.download=all?'Score Press.zip':entries[0][0];a.click();setTimeout(()=>URL.revokeObjectURL(a.href),60000)
+ a.href=URL.createObjectURL(pdf?makePDF(entries):all?await archive(entries):entries[0][1])
+ a.download=pdf?'Score Press.pdf':all?'Score Press.zip':entries[0][0];a.click();setTimeout(()=>URL.revokeObjectURL(a.href),60000)
  message='Download started for '+entries.length+' of '+files.length+' pages. '
  }
  if(failed.length)message+='Skipped '+failed.join(', ')
@@ -266,6 +371,7 @@ async function save(all){
 }
 $('save').onclick=()=>save(false)
 $('batch').onclick=()=>save(true)
+$('pdf').onclick=()=>save(true,true)
 refresh()
 </script>
 </html>
